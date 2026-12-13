@@ -248,34 +248,41 @@ namespace Lively.Core
 
         private async void WorkerWHook_EventReceived(object sender, WinEventHookEventArgs e)
         {
-            if (e.WindowHandle != workerW || e.EventType != WindowEvent.EVENT_OBJECT_DESTROY)
-                return;
-
-            // Should we verify the thread of new workerW and re-attach the hook?
-            Logger.Error("WorkerW destroyed.");
-            if (isRaisedDesktopWithLayeredShellView && !isWorkerWParent)
+            try
             {
-                SetupDesktopLayer();
+                if (e.WindowHandle != workerW || e.EventType != WindowEvent.EVENT_OBJECT_DESTROY)
+                    return;
 
-                var windowFlags = (int)(NativeMethods.SetWindowPosFlags.SWP_NOMOVE |
-                    NativeMethods.SetWindowPosFlags.SWP_NOSIZE |
-                    NativeMethods.SetWindowPosFlags.SWP_NOACTIVATE);
-
-                foreach (var item in wallpapers)
+                // Should we verify the thread of new workerW and re-attach the hook?
+                Logger.Error("WorkerW destroyed.");
+                if (isRaisedDesktopWithLayeredShellView && !isWorkerWParent)
                 {
-                    NativeMethods.SetWindowPos(item.Handle,
-                        (int)shellDLL_DefView,
-                        0,
-                        0,
-                        0,
-                        0,
-                        windowFlags);
+                    SetupDesktopLayer();
+
+                    var windowFlags = (int)(NativeMethods.SetWindowPosFlags.SWP_NOMOVE |
+                        NativeMethods.SetWindowPosFlags.SWP_NOSIZE |
+                        NativeMethods.SetWindowPosFlags.SWP_NOACTIVATE);
+
+                    foreach (var item in wallpapers.ToList())
+                    {
+                        NativeMethods.SetWindowPos(item.Handle,
+                            (int)shellDLL_DefView,
+                            0,
+                            0,
+                            0,
+                            0,
+                            windowFlags);
+                    }
+                    EnsureWorkerWZOrder();
                 }
-                EnsureWorkerWZOrder();
+                else
+                {
+                    await ResetWallpaperAsync();
+                }
             }
-            else
+            catch (Exception ex)
             {
-                await ResetWallpaperAsync();
+                Logger.Error($"WorkerWHook_EventReceived failed: {ex}");
             }
         }
 
@@ -429,7 +436,17 @@ namespace Lively.Core
 
         private async void Wallpaper_Loaded(object sender, EventArgs e)
         {
-            await SetDesktopPictureOrLockscreen(sender as IWallpaper);
+            try
+            {
+                if (sender is IWallpaper wallpaper)
+                {
+                    await SetDesktopPictureOrLockscreen(wallpaper);
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Error($"Wallpaper_Loaded failed: {ex}");
+            }
         }
 
         private void Wallpaper_Exited(object sender, EventArgs e)
@@ -439,6 +456,7 @@ namespace Lively.Core
 
         private async Task SetDesktopPictureOrLockscreen(IWallpaper wallpaper)
         {
+            if (wallpaper is null) return;
             //Only consider PrimaryScreen for calculating average color
             var thumbRequiredAvgColor = (userSettings.Settings.SystemTaskbarTheme == TaskbarTheme.wallpaper || userSettings.Settings.SystemTaskbarTheme == TaskbarTheme.wallpaperFluent)
                 && (!displayManager.IsMultiScreen() || userSettings.Settings.WallpaperArrangement == WallpaperArrangement.span || wallpaper.Screen.IsPrimary);
@@ -520,9 +538,11 @@ namespace Lively.Core
         /// </summary>
         private async Task SetWindowsWallpaperAsync(string path)
         {
+            bool nativeOk = false;
             try
             {
-                if (NativeWallpaperUtil.SetDesktopWallpaper(path))
+                nativeOk = await Task.Run(() => NativeWallpaperUtil.SetDesktopWallpaper(path));
+                if (nativeOk)
                 {
                     Logger.Info($"Desktop picture set via NativeWallpaperUtil: {path}");
                 }
@@ -532,7 +552,7 @@ namespace Lively.Core
                 Logger.Warn($"NativeWallpaperUtil failed: {ex.Message}");
             }
 
-            if (PackageUtil.IsRunningAsPackaged)
+            if (!nativeOk && PackageUtil.IsRunningAsPackaged)
             {
                 try
                 {
@@ -546,12 +566,12 @@ namespace Lively.Core
                             return;
                         }
 
-                        Logger.Warn("Windows refused the desktop picture; falling back to SystemParametersInfo.");
+                        Logger.Warn("Windows refused the desktop picture.");
                     }
                 }
                 catch (Exception ex)
                 {
-                    Logger.Warn($"Personalization API failed: {ex.Message}; falling back to SystemParametersInfo.");
+                    Logger.Warn($"Personalization API failed: {ex.Message}");
                 }
             }
         }
@@ -722,24 +742,31 @@ namespace Lively.Core
 
         private async void DisplaySettingsChanged_Hwnd(object sender, EventArgs e)
         {
-            // SetWallpaperAsync() is called here but not awaited so should be fine.
-            // Only possible case of deadlock is if both methods gets executed simulataneously which is unlikely.
-            // If required add a timeout to WaitAsync() for all the semaphore calls.
-            await semaphoreSlimWallpaperLoadingLock.WaitAsync();
             try
             {
-                using (playback.DeferPlayback())
+                // SetWallpaperAsync() is called here but not awaited so should be fine.
+                // Only possible case of deadlock is if both methods gets executed simulataneously which is unlikely.
+                // If required add a timeout to WaitAsync() for all the semaphore calls.
+                await semaphoreSlimWallpaperLoadingLock.WaitAsync();
+                try
                 {
-                    Logger.Info("Display settings changed, screen(s):");
-                    displayManager.DisplayMonitors.ToList().ForEach(x => Logger.Info(x.DeviceName + " " + x.Bounds));
-                    RefreshWallpaper();
-                    RestoreDisconnectedWallpapers();
-                    EnsureWorkerWZOrder();
+                    using (playback.DeferPlayback())
+                    {
+                        Logger.Info("Display settings changed, screen(s):");
+                        displayManager.DisplayMonitors.ToList().ForEach(x => Logger.Info(x.DeviceName + " " + x.Bounds));
+                        RefreshWallpaper();
+                        RestoreDisconnectedWallpapers();
+                        EnsureWorkerWZOrder();
+                    }
+                }
+                finally
+                {
+                    semaphoreSlimWallpaperLoadingLock.Release();
                 }
             }
-            finally
+            catch (Exception ex)
             {
-                semaphoreSlimWallpaperLoadingLock.Release();
+                Logger.Error($"DisplaySettingsChanged_Hwnd failed: {ex}");
             }
         }
 
@@ -914,6 +941,13 @@ namespace Lively.Core
                 {
                     Logger.Info($"Skipping restoration of {layout.LivelyInfoPath} | {e.Message}");
                     wallpapersDisconnected.Remove(layout);
+                    continue;
+                }
+
+                if (libraryItem is null)
+                {
+                    wallpapersDisconnected.Remove(layout);
+                    continue;
                 }
 
                 var screen = displayManager.DisplayMonitors.FirstOrDefault(x => x.Equals(layout.Display));
@@ -949,7 +983,10 @@ namespace Lively.Core
                     if (wallpaperLayout.Count != 0)
                     {
                         var libraryItem = wallpaperLibraryFactory.CreateFromDirectory(wallpaperLayout[0].LivelyInfoPath);
-                        SetWallpaperAsync(libraryItem, displayManager.PrimaryDisplayMonitor);
+                        if (libraryItem != null && displayManager.PrimaryDisplayMonitor != null)
+                        {
+                            _ = SetWallpaperAsync(libraryItem, displayManager.PrimaryDisplayMonitor);
+                        }
                     }
                 }
                 else if (userSettings.Settings.WallpaperArrangement == WallpaperArrangement.per)
@@ -1149,58 +1186,71 @@ namespace Lively.Core
 
         private async void WndProc_TaskbarCreated(object sender, EventArgs e)
         {
-            Logger.Info("WM_TASKBARCREATED: New taskbar created.");
-            int newExplorerPid = GetTaskbarExplorerPid();
-            if (prevExplorerPid != newExplorerPid)
+            try
             {
-                // Detect explorer crash because otherwise dpi change also sends WM_TASKBARCREATED.
-                Logger.Info($"Explorer crashed, pid mismatch: {prevExplorerPid} != {newExplorerPid}");
-                if ((DateTime.Now - prevExplorerCrashTime).TotalSeconds > userSettings.Settings.TaskbarCrashTimeOutDelay)
+                Logger.Info("WM_TASKBARCREATED: New taskbar created.");
+                int newExplorerPid = GetTaskbarExplorerPid();
+                if (prevExplorerPid != newExplorerPid)
                 {
-                    await ResetWallpaperAsync();
-                }
-                else
-                {
-                    Logger.Warn("Explorer restarted multiple times in the last 30s.");
-                    _ = Task.Run(() => MessageBox.Show(Properties.Resources.DescExplorerCrash,
-                            $"{Properties.Resources.TitleAppName} - {Properties.Resources.TextError}",
-                            MessageBoxButton.OK, MessageBoxImage.Error));
-                    CloseAllWallpapers();
-                    await ResetWallpaperAsync();
-                }
-                prevExplorerCrashTime = DateTime.Now;
-                prevExplorerPid = newExplorerPid;
-            }
-
-        }
-
-        private async void SystemEvents_SessionSwitch(object sender, SessionSwitchEventArgs e)
-        {
-            if (e.Reason == SessionSwitchReason.SessionUnlock)
-            {
-                if (userSettings.Settings.IsRestartAfterLockscreen)
-                {
-                    Logger.Info("Desktop unlocked, resetting wallpaper service.");
-                    await ResetWallpaperAsync();
-                }
-                else
-                {
-                    //Issue: https://github.com/rocksdanister/lively/issues/802
-                    if (!(DesktopWorkerW == IntPtr.Zero || NativeMethods.IsWindow(DesktopWorkerW)))
+                    // Detect explorer crash because otherwise dpi change also sends WM_TASKBARCREATED.
+                    Logger.Info($"Explorer crashed, pid mismatch: {prevExplorerPid} != {newExplorerPid}");
+                    if ((DateTime.Now - prevExplorerCrashTime).TotalSeconds > userSettings.Settings.TaskbarCrashTimeOutDelay)
                     {
-                        Logger.Info("WorkerW invalid after unlock, resetting..");
                         await ResetWallpaperAsync();
                     }
                     else
                     {
-                        await Task.Delay(1000);
-                        if (Wallpapers.Any(x => x.IsExited))
+                        Logger.Warn("Explorer restarted multiple times in the last 30s.");
+                        _ = Task.Run(() => MessageBox.Show(Properties.Resources.DescExplorerCrash,
+                                $"{Properties.Resources.TitleAppName} - {Properties.Resources.TextError}",
+                                MessageBoxButton.OK, MessageBoxImage.Error));
+                        CloseAllWallpapers();
+                        await ResetWallpaperAsync();
+                    }
+                    prevExplorerCrashTime = DateTime.Now;
+                    prevExplorerPid = newExplorerPid;
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Error($"WndProc_TaskbarCreated failed: {ex}");
+            }
+        }
+
+        private async void SystemEvents_SessionSwitch(object sender, SessionSwitchEventArgs e)
+        {
+            try
+            {
+                if (e.Reason == SessionSwitchReason.SessionUnlock)
+                {
+                    if (userSettings.Settings.IsRestartAfterLockscreen)
+                    {
+                        Logger.Info("Desktop unlocked, resetting wallpaper service.");
+                        await ResetWallpaperAsync();
+                    }
+                    else
+                    {
+                        //Issue: https://github.com/rocksdanister/lively/issues/802
+                        if (!(DesktopWorkerW == IntPtr.Zero || NativeMethods.IsWindow(DesktopWorkerW)))
                         {
-                            Logger.Info("Wallpaper crashed after unlock, resetting..");
+                            Logger.Info("WorkerW invalid after unlock, resetting..");
                             await ResetWallpaperAsync();
+                        }
+                        else
+                        {
+                            await Task.Delay(1000);
+                            if (Wallpapers.Any(x => x.IsExited))
+                            {
+                                Logger.Info("Wallpaper crashed after unlock, resetting..");
+                                await ResetWallpaperAsync();
+                            }
                         }
                     }
                 }
+            }
+            catch (Exception ex)
+            {
+                Logger.Error($"SystemEvents_SessionSwitch failed: {ex}");
             }
         }
 

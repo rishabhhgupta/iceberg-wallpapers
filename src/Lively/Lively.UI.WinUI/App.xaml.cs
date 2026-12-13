@@ -42,7 +42,7 @@ namespace Lively.UI.WinUI
         {
             get
             {
-                IServiceProvider serviceProvider = ((App)Current)._serviceProvider;
+                IServiceProvider serviceProvider = (Current as App)?._serviceProvider;
                 return serviceProvider ?? throw new InvalidOperationException("The service provider is not initialized");
             }
         }
@@ -268,15 +268,29 @@ namespace Lively.UI.WinUI
                 LogUnhandledException(e.UnhandledError);
         }
 
-        private void LogUnhandledException<T>(T exception) => Logger.Error(exception);
+        private void LogUnhandledException<T>(T exception)
+        {
+            try
+            {
+                Logger.Error(exception);
+                NLog.LogManager.Flush();
+            }
+            catch
+            {
+                // Avoid secondary crashes during exception logging.
+            }
+        }
 
         public static void ShutDown()
         {
             try
             {
-                ((ServiceProvider)App.Services)?.Dispose();
+                ((Current as App)?._serviceProvider as IDisposable)?.Dispose();
             }
-            catch (InvalidOperationException) { /* not initialised */ }
+            catch (Exception ex) when (ex is InvalidOperationException || ex is ObjectDisposedException)
+            {
+                /* not initialised or already disposed */
+            }
 
             //Stackoverflow exception :L
             //Note: Exit() does not work without Window: https://github.com/microsoft/microsoft-ui-xaml/issues/5931

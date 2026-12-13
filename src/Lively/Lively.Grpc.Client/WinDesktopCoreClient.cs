@@ -40,12 +40,29 @@ namespace Lively.Grpc.Client
 
             Task.Run(async () =>
             {
-                wallpapers.AddRange(await GetWallpapers().ConfigureAwait(false));
-                var status = (await GetCoreStats().ConfigureAwait(false));
-                BaseDirectory = status.BaseDirectory;
-                AssemblyVersion = new Version(status.AssemblyVersion);
-                IsCoreInitialized = status.IsCoreInitialized;
-            }).Wait();
+                for (int attempt = 0; attempt < 8; attempt++)
+                {
+                    try
+                    {
+                        var list = await GetWallpapers().ConfigureAwait(false);
+                        var status = await GetCoreStats().ConfigureAwait(false);
+                        wallpapers.Clear();
+                        wallpapers.AddRange(list);
+                        BaseDirectory = status.BaseDirectory;
+                        AssemblyVersion = Version.TryParse(status.AssemblyVersion, out var v) ? v : new Version(1, 0, 0, 0);
+                        IsCoreInitialized = status.IsCoreInitialized;
+                        return;
+                    }
+                    catch when (attempt < 7)
+                    {
+                        await Task.Delay(300).ConfigureAwait(false);
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"WinDesktopCoreClient init failed: {ex.Message}");
+                    }
+                }
+            }).Wait(TimeSpan.FromSeconds(5));
 
             cancellationTokenWallpaperChanged = new CancellationTokenSource();
             wallpaperChangedTask = Task.Run(() => SubscribeWallpaperChangedStream(cancellationTokenWallpaperChanged.Token));
@@ -283,10 +300,16 @@ namespace Lively.Grpc.Client
             {
                 if (disposing)
                 {
-                    // TODO: dispose managed state (managed objects)
-                    cancellationTokenWallpaperChanged?.Cancel();
-                    cancellationTokenWallpaperError?.Cancel();
-                    Task.WaitAll(wallpaperChangedTask, wallpaperErrorTask);
+                    try
+                    {
+                        cancellationTokenWallpaperChanged?.Cancel();
+                        cancellationTokenWallpaperError?.Cancel();
+                        Task.WaitAll(new[] { wallpaperChangedTask, wallpaperErrorTask }, 400);
+                    }
+                    catch
+                    {
+                        // Do not block or throw on UI shutdown
+                    }
                 }
 
                 // TODO: free unmanaged resources (unmanaged objects) and override finalizer

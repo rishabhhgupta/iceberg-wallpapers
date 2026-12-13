@@ -156,12 +156,12 @@ namespace Lively.UI.WinUI.ViewModels
         [NotifyPropertyChangedFor(nameof(FavouriteBrush))]
         private bool isFavourite;
 
-        internal static readonly SolidColorBrush GoldBrush = new(Windows.UI.Color.FromArgb(255, 255, 200, 59));
-        internal static readonly SolidColorBrush WhiteBrush = new(Microsoft.UI.Colors.White);
+        internal static SolidColorBrush CreateGoldBrush() => new(Windows.UI.Color.FromArgb(255, 255, 200, 59));
+        internal static SolidColorBrush CreateWhiteBrush() => new(Microsoft.UI.Colors.White);
 
         public string FavouriteGlyph => IsFavourite ? "\uE735" : "\uE734";
 
-        public Brush FavouriteBrush => IsFavourite ? GoldBrush : WhiteBrush;
+        public Brush FavouriteBrush => IsFavourite ? CreateGoldBrush() : CreateWhiteBrush();
 
         [ObservableProperty]
         private bool isApplying;
@@ -182,6 +182,7 @@ namespace Lively.UI.WinUI.ViewModels
     {
         private const int ThumbnailWidth = 520;
         private const int PreviewWidth = 1800;
+        private static readonly SemaphoreSlim ThumbnailDecodeGate = new(3, 3);
 
         private readonly IcebergService service;
         private readonly IDispatcherService dispatcher;
@@ -324,7 +325,7 @@ namespace Lively.UI.WinUI.ViewModels
 
         public string PreviewFavouriteGlyph => PreviewTile?.IsFavourite == true ? "\uE735" : "\uE734";
 
-        public Brush PreviewFavouriteBrush => PreviewTile?.IsFavourite == true ? HomeTile.GoldBrush : HomeTile.WhiteBrush;
+        public Brush PreviewFavouriteBrush => PreviewTile?.IsFavourite == true ? HomeTile.CreateGoldBrush() : HomeTile.CreateWhiteBrush();
 
         partial void OnIsPreviewApplyingChanged(bool value) => OnPropertyChanged(nameof(CanPreviewApply));
 
@@ -821,15 +822,29 @@ namespace Lively.UI.WinUI.ViewModels
                     return;
                 }
 
-                var resized = Thumbnailer.Resize(bytes, ThumbnailWidth) ?? bytes;
+                await ThumbnailDecodeGate.WaitAsync(token);
+                byte[] resized;
+                try
+                {
+                    resized = await Task.Run(() => Thumbnailer.Resize(bytes, ThumbnailWidth) ?? bytes, token);
+                }
+                finally
+                {
+                    ThumbnailDecodeGate.Release();
+                }
 
-                var bitmap = new BitmapImage();
+                if (token.IsCancellationRequested) return;
+
+                var bitmap = new BitmapImage { DecodePixelWidth = ThumbnailWidth };
                 using (var stream = new MemoryStream(resized).AsRandomAccessStream())
                 {
                     await bitmap.SetSourceAsync(stream);
                 }
 
-                _ = dispatcher.TryEnqueue(() => tile.Image = bitmap);
+                if (!token.IsCancellationRequested)
+                {
+                    _ = dispatcher.TryEnqueue(() => tile.Image = bitmap);
+                }
             }
             catch (OperationCanceledException)
             {

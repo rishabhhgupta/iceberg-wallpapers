@@ -65,6 +65,7 @@ namespace Lively.UI.WinUI.ViewModels
     {
         private const int ThumbnailWidth = 520;
         private const int PreviewWidth = 1800;
+        private static readonly SemaphoreSlim ThumbnailDecodeGate = new(3, 3);
 
         private readonly IcebergService service;
         private readonly IDispatcherService dispatcher;
@@ -230,15 +231,29 @@ namespace Lively.UI.WinUI.ViewModels
 
                 if (bytes is null || token.IsCancellationRequested) return;
 
-                var resized = Thumbnailer.Resize(bytes, ThumbnailWidth) ?? bytes;
+                await ThumbnailDecodeGate.WaitAsync(token);
+                byte[] resized;
+                try
+                {
+                    resized = await Task.Run(() => Thumbnailer.Resize(bytes, ThumbnailWidth) ?? bytes, token);
+                }
+                finally
+                {
+                    ThumbnailDecodeGate.Release();
+                }
 
-                var bitmap = new BitmapImage();
+                if (token.IsCancellationRequested) return;
+
+                var bitmap = new BitmapImage { DecodePixelWidth = ThumbnailWidth };
                 using (var stream = new MemoryStream(resized).AsRandomAccessStream())
                 {
                     await bitmap.SetSourceAsync(stream);
                 }
 
-                _ = dispatcher.TryEnqueue(() => tile.Image = bitmap);
+                if (!token.IsCancellationRequested)
+                {
+                    _ = dispatcher.TryEnqueue(() => tile.Image = bitmap);
+                }
             }
             catch (OperationCanceledException)
             {

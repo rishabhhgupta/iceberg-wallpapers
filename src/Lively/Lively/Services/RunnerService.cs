@@ -79,19 +79,38 @@ namespace Lively.Services
             ShowUI("--appUpdate true", "LM SHOWAPPUPDATEPAGE");
         }
 
+        private void WriteUiCommand(string cmd)
+        {
+            var proc = processUI;
+            if (proc is null || string.IsNullOrEmpty(cmd))
+                return;
+
+            try
+            {
+                if (!proc.HasExited)
+                {
+                    proc.StandardInput.WriteLine(cmd);
+                }
+            }
+            catch (Exception e)
+            {
+                Logger.Warn($"WriteUiCommand('{cmd}') failed: {e.Message}");
+            }
+        }
+
         public void RotateWallpaperNow()
         {
-            if (processUI == null)
+            if (processUI == null || processUI.HasExited)
             {
                 ShowUIMinimized();
             }
-            processUI?.StandardInput.WriteLine("LM ROTATENOW");
+            WriteUiCommand("LM ROTATENOW");
         }
 
         public void ShowCustomisWallpaperePanel()
         {
             // We want a simpler impl here since this has only one specific use.
-            if (processUI is null)
+            if (processUI is null || processUI.HasExited)
             {
                 try
                 {
@@ -114,7 +133,7 @@ namespace Lively.Services
             }
             else
             {
-                processUI?.StandardInput.WriteLine("LM SHOWCUSTOMISEPANEL");
+                WriteUiCommand("LM SHOWCUSTOMISEPANEL");
             }
         }
 
@@ -172,7 +191,7 @@ namespace Lively.Services
             NativeMethods.GetWindowRect(processUI.MainWindowHandle, out prevWindowRect);
         }
 
-        public void SetBusyUI(bool isBusy) => processUI?.StandardInput.WriteLine(isBusy ? "LM SHOWBUSY" : "LM HIDEBUSY");
+        public void SetBusyUI(bool isBusy) => WriteUiCommand(isBusy ? "LM SHOWBUSY" : "LM HIDEBUSY");
 
         public IntPtr HwndUI => processUI?.MainWindowHandle ?? IntPtr.Zero;
 
@@ -181,17 +200,9 @@ namespace Lively.Services
 
         private void ShowUI(string startArgs, string wmArgs)
         {
-            if (processUI != null)
+            if (processUI != null && !processUI.HasExited)
             {
-                try
-                {
-                    if (wmArgs != null)
-                        processUI.StandardInput.WriteLine(wmArgs);
-                }
-                catch (Exception e)
-                {
-                    Logger.Error(e);
-                }
+                WriteUiCommand(wmArgs);
             }
             else
             {
@@ -268,10 +279,24 @@ namespace Lively.Services
             if (proc == null)
                 throw new ArgumentNullException(nameof(proc));
 
-            while (proc.WaitForInputIdle(-1) != true || proc.MainWindowHandle == IntPtr.Zero)
+            var deadline = DateTime.UtcNow.AddSeconds(5);
+            while (!proc.HasExited && DateTime.UtcNow < deadline)
             {
-                proc.Refresh();
+                try
+                {
+                    proc.WaitForInputIdle(250);
+                    proc.Refresh();
+                    if (proc.MainWindowHandle != IntPtr.Zero)
+                        break;
+                }
+                catch
+                {
+                    break;
+                }
             }
+
+            if (proc.HasExited || proc.MainWindowHandle == IntPtr.Zero)
+                return;
 
             NativeMethods.SetWindowPos(proc.MainWindowHandle,
                 0,

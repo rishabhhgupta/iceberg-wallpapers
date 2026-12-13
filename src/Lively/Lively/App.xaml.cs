@@ -78,7 +78,7 @@ namespace Lively
                         var request = new AutomationCommandRequest();
                         // If no argument assume user opened via icon and show interface.
                         request.Args.AddRange(commandArgs.Length != 0 ? commandArgs : ["--showApp", "true"]);
-                        _ = client.AutomationCommandAsync(request);
+                        client.AutomationCommandAsync(request).ResponseAsync.Wait(TimeSpan.FromMilliseconds(1500));
                     }
                     catch (Exception e)
                     {

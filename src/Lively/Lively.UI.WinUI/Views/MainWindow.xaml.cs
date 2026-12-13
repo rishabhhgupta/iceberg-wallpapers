@@ -35,12 +35,16 @@ namespace Lively.UI.WinUI
         private readonly IMainNavigator navigator;
         private readonly IResourceService i18n;
         private bool sessionEnding;
+        private bool closingConfirmed;
         private SubclassProc? closeGuard;
 
         private delegate IntPtr SubclassProc(IntPtr hWnd, uint message, IntPtr wParam, IntPtr lParam, UIntPtr id, IntPtr data);
 
         [DllImport("comctl32.dll", SetLastError = true)]
         private static extern bool SetWindowSubclass(IntPtr hWnd, SubclassProc callback, UIntPtr id, IntPtr data);
+
+        [DllImport("comctl32.dll", SetLastError = true)]
+        private static extern bool RemoveWindowSubclass(IntPtr hWnd, SubclassProc callback, UIntPtr id);
 
         [DllImport("comctl32.dll")]
         private static extern IntPtr DefSubclassProc(IntPtr hWnd, uint message, IntPtr wParam, IntPtr lParam);
@@ -136,73 +140,115 @@ namespace Lively.UI.WinUI
         // Issue: https://github.com/microsoft/microsoft-ui-xaml/issues/5454
         private async void Window_Closed(object sender, WindowEventArgs args)
         {
-            if (userSettings.Settings.IsFirstRun)
+            if (closingConfirmed)
             {
-                args.Handled = true;
-
-                await dialogService.ShowWaitDialogAsync(new TrayMenuHelp(), 4);
-                userSettings.Settings.IsFirstRun = false;
-                userSettings.Save<SettingsModel>();
-
-                this.Close();
-            }
-            else if (userSettings.Settings.IsUpdatedNotify)
-            {
-                args.Handled = true;
-
-                userSettings.Settings.IsUpdatedNotify = false;
-                userSettings.Save<SettingsModel>();
-
-                this.Close();
-            }
-            else if (libraryVm.IsWorking || appUpdateVm.IsUpdateDownloading)
-            {
-                args.Handled = true;
-
-                //Option 1: Show user prompt with choice to cancel.
-                var result = await dialogService.ShowDialogAsync(i18n.GetString("TextConfirmCancel/Text"),
-                                                            i18n.GetString("TitleDownloadProgress/Text"),
-                                                            i18n.GetString("TextYes"),
-                                                            i18n.GetString("TextWait/Text"),
-                                                            false);
-                if (result == DialogResult.primary)
+                if (closeGuard is not null)
                 {
-                    appUpdateVm.CancelCommand.Execute(null);
-                    libraryVm.CancelAllDownloads();
-                    libraryVm.IsBusy = true;
+                    RemoveWindowSubclass(this.GetWindowHandleEx(), closeGuard, (UIntPtr)1);
+                    closeGuard = null;
+                }
+                App.ShutDown();
+                return;
+            }
 
-                    await Task.Delay(1500);
+            try
+            {
+                if (userSettings.Settings.IsFirstRun)
+                {
+                    args.Handled = true;
+
+                    await dialogService.ShowWaitDialogAsync(new TrayMenuHelp(), 4);
+                    userSettings.Settings.IsFirstRun = false;
+                    userSettings.Save<SettingsModel>();
+
                     this.Close();
                 }
+                else if (userSettings.Settings.IsUpdatedNotify)
+                {
+                    args.Handled = true;
 
-                //Option 2: Keep UI client running and close after work completed.
-                //contentFrame.Visibility = Visibility.Collapsed; //drop resource usage.
-                //NativeMethods.ShowWindow(this.GetWindowHandleEx(), (uint)NativeMethods.SHOWWINDOW.SW_HIDE);
+                    userSettings.Settings.IsUpdatedNotify = false;
+                    userSettings.Save<SettingsModel>();
+
+                    this.Close();
+                }
+                else if (libraryVm.IsWorking || appUpdateVm.IsUpdateDownloading)
+                {
+                    args.Handled = true;
+
+                    //Option 1: Show user prompt with choice to cancel.
+                    var result = await dialogService.ShowDialogAsync(i18n.GetString("TextConfirmCancel/Text"),
+                                                                i18n.GetString("TitleDownloadProgress/Text"),
+                                                                i18n.GetString("TextYes"),
+                                                                i18n.GetString("TextWait/Text"),
+                                                                false);
+                    if (result == DialogResult.primary)
+                    {
+                        appUpdateVm.CancelCommand.Execute(null);
+                        libraryVm.CancelAllDownloads();
+                        libraryVm.IsBusy = true;
+
+                        await Task.Delay(1500);
+                        this.Close();
+                    }
+
+                    //Option 2: Keep UI client running and close after work completed.
+                    //contentFrame.Visibility = Visibility.Collapsed; //drop resource usage.
+                    //NativeMethods.ShowWindow(this.GetWindowHandleEx(), (uint)NativeMethods.SHOWWINDOW.SW_HIDE);
+                }
+                else if (dialogService.IsWorking)
+                {
+                    // Wait for user to close the dialog and try again manually.
+                    args.Handled = true;
+                }
+                else if (!sessionEnding && RotationWantsToKeepRunning())
+                {
+                    // Rotation runs inside this process. Closing the window to the
+                    // taskbar keeps wallpapers changing; the tray icon brings the
+                    // window back. Turning rotation off makes Close exit again.
+                    args.Handled = true;
+                    NativeMethods.ShowWindow(this.GetWindowHandleEx(), (uint)NativeMethods.SHOWWINDOW.SW_HIDE);
+                }
+                else
+                {
+                    // Wait for rect save before closing and tearing down DI services.
+                    args.Handled = true;
+                    closingConfirmed = true;
+                    try
+                    {
+                        await commands.SaveRectUIAsync();
+                    }
+                    catch (Exception ex)
+                    {
+                        Logger.Error(ex);
+                    }
+                    this.Close();
+                }
             }
-            else if (dialogService.IsWorking)
+            catch (Exception ex)
             {
-                // Wait for user to close the dialog and try again manually.
-                args.Handled = true;
-            }
-            else if (!sessionEnding && RotationWantsToKeepRunning())
-            {
-                // Rotation runs inside this process. Closing the window to the
-                // taskbar keeps wallpapers changing; the tray icon brings the
-                // window back. Turning rotation off makes Close exit again.
-                args.Handled = true;
-                NativeMethods.ShowWindow(this.GetWindowHandleEx(), (uint)NativeMethods.SHOWWINDOW.SW_HIDE);
-            }
-            else
-            {
-                await commands.SaveRectUIAsync();
+                Logger.Error(ex);
+                args.Handled = false;
+                if (closeGuard is not null)
+                {
+                    RemoveWindowSubclass(this.GetWindowHandleEx(), closeGuard, (UIntPtr)1);
+                    closeGuard = null;
+                }
                 App.ShutDown();
             }
         }
 
         private static bool RotationWantsToKeepRunning()
         {
-            return App.Services.GetService(typeof(IcebergService)) is IcebergService iceberg &&
-                iceberg.Settings.Current.RotationEnabled;
+            try
+            {
+                return App.Services.GetService(typeof(IcebergService)) is IcebergService iceberg &&
+                    iceberg.Settings.Current.RotationEnabled;
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         private IntPtr CloseGuardProc(IntPtr hWnd, uint message, IntPtr wParam, IntPtr lParam, UIntPtr id, IntPtr data)
@@ -232,7 +278,10 @@ namespace Lively.UI.WinUI
                             //When the redirected stream is closed, a null line is sent to the event handler. 
                             break;
                         }
-                        var args = msg.Split(' ');
+                        var args = msg.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                        if (args.Length < 2)
+                            continue;
+
                         DispatcherQueue.TryEnqueue(() =>
                         {
                             if (args[0].Equals("WM", StringComparison.OrdinalIgnoreCase))
@@ -265,7 +314,7 @@ namespace Lively.UI.WinUI
                                 }
                                 else if (args[1].Equals("ROTATENOW", StringComparison.OrdinalIgnoreCase))
                                 {
-                                    _ = App.Services.GetRequiredService<IcebergService>().ApplyNextAsync();
+                                    _ = RotateFromStdInAsync();
                                 }
                             }
                         });
@@ -343,6 +392,18 @@ namespace Lively.UI.WinUI
             navView.IsBackButtonVisible = contentFrame.CanGoBack && e.SourcePageType != typeof(HomeView)
                 ? NavigationViewBackButtonVisible.Visible
                 : NavigationViewBackButtonVisible.Collapsed;
+        }
+
+        private async Task RotateFromStdInAsync()
+        {
+            try
+            {
+                await App.Services.GetRequiredService<IcebergService>().ApplyNextAsync();
+            }
+            catch (Exception ex)
+            {
+                Logger.Error(ex);
+            }
         }
 
         /// <summary>One wallpaper, right now, from the enabled sources.</summary>

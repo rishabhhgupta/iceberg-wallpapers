@@ -34,11 +34,14 @@
                             Source="{x:Bind Image, Mode=OneWay}"
                             Stretch="UniformToFill" />
 
-                        <!--  A video plays its small preview under the mouse.  -->
+                        <!--  A video plays its small preview under the mouse. Only instantiate for video tiles.  -->
                         <MediaPlayerElement
+                            x:Name="PreviewPlayer"
+                            x:Load="{x:Bind IsVideo}"
                             AreTransportControlsEnabled="False"
                             AutoPlay="True"
                             Loaded="PreviewPlayer_Loaded"
+                            Unloaded="PreviewPlayer_Unloaded"
                             Source="{x:Bind PreviewSource, Mode=OneWay}"
                             Stretch="UniformToFill"
                             Visibility="{x:Bind ShowVideoPreview, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
@@ -336,6 +339,7 @@
                     AreTransportControlsEnabled="False"
                     AutoPlay="True"
                     Loaded="FullPreviewPlayer_Loaded"
+                    Unloaded="FullPreviewPlayer_Unloaded"
                     Source="{x:Bind ViewModel.PreviewVideoSource, Mode=OneWay}"
                     Stretch="Uniform"
                     Visibility="{x:Bind ViewModel.PreviewIsVideo, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />

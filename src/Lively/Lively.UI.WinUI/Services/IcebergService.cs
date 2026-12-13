@@ -204,19 +204,6 @@ namespace Lively.UI.WinUI.Services
             Logger.Info($"Iceberg: asking the core to set '{model.LivelyInfoFolderPath}'");
             await desktopCore.SetWallpaper(model, monitor).ConfigureAwait(false);
 
-            try
-            {
-                var poster = package.PosterPath;
-                if (!string.IsNullOrWhiteSpace(poster) && File.Exists(poster))
-                {
-                    _ = SystemWallpaperService.SetAsync(poster);
-                }
-            }
-            catch (Exception ex)
-            {
-                Logger.Warn($"Failed to update system-wide desktop wallpaper: {ex.Message}");
-            }
-
             LastAppliedItem = item;
 
             await Settings.UpdateAsync(s => s with
@@ -359,10 +346,26 @@ namespace Lively.UI.WinUI.Services
             var settings = Settings.Current;
 
             // Fast path: if a wallpaper was preloaded ahead of time, apply it instantly!
-            if (preloadedItem is { } preloaded && preloadedBytes is { } pBytes && preloaded.Key != LastAppliedItem?.Key)
+            WallpaperItem? preloaded = null;
+            byte[]? pBytes = null;
+            await preloadLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
             {
-                preloadedItem = null;
-                preloadedBytes = null;
+                if (preloadedItem is { } cachedItem && preloadedBytes is { } cachedBytes && cachedItem.Key != LastAppliedItem?.Key)
+                {
+                    preloaded = cachedItem;
+                    pBytes = cachedBytes;
+                    preloadedItem = null;
+                    preloadedBytes = null;
+                }
+            }
+            finally
+            {
+                preloadLock.Release();
+            }
+
+            if (preloaded is not null && pBytes is not null)
+            {
                 try
                 {
                     await ApplyAsync(preloaded, pBytes, cancellationToken).ConfigureAwait(false);

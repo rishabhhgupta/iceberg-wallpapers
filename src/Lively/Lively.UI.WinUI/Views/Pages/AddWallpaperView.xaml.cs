@@ -32,37 +32,44 @@ namespace Lively.UI.WinUI.Views.Pages
             this.addPanel.Visibility = Visibility.Visible;
             this.addPanelDrop.Visibility = Visibility.Collapsed;
 
-            if (e.DataView.Contains(StandardDataFormats.WebLink))
+            try
             {
-                var uri = await e.DataView.GetWebLinkAsync();
-                Logger.Info($"Dropped string {uri}");
-
-                vm.AddWallpaperLink(uri);
-            }
-            else if (e.DataView.Contains(StandardDataFormats.StorageItems))
-            {
-                var items = await e.DataView.GetStorageItemsAsync();
-                if (items.Count == 1)
+                if (e.DataView.Contains(StandardDataFormats.WebLink))
                 {
-                    var item = items[0].Path;
-                    Logger.Info($"Dropped file {item}");
-                    try
+                    var uri = await e.DataView.GetWebLinkAsync();
+                    Logger.Info($"Dropped string {uri}");
+
+                    vm.AddWallpaperLink(uri);
+                }
+                else if (e.DataView.Contains(StandardDataFormats.StorageItems))
+                {
+                    var items = await e.DataView.GetStorageItemsAsync();
+                    if (items.Count == 1)
                     {
-                        if (string.IsNullOrWhiteSpace(Path.GetExtension(item)))
+                        var item = items[0].Path;
+                        Logger.Info($"Dropped file {item}");
+                        try
+                        {
+                            if (string.IsNullOrWhiteSpace(Path.GetExtension(item)))
+                                return;
+                        }
+                        catch (ArgumentException)
+                        {
+                            Logger.Info($"Invalid character, skipping dropped file {item}");
                             return;
-                    }
-                    catch (ArgumentException)
-                    {
-                        Logger.Info($"Invalid character, skipping dropped file {item}");
-                        return;
-                    }
+                        }
 
-                    vm.AddWallpaperFile(item);
+                        vm.AddWallpaperFile(item);
+                    }
+                    else if (items.Count > 1)
+                    {
+                        vm.AddWallpaperFiles(items.Select(x => x.Path).ToList());
+                    }
                 }
-                else if (items.Count > 1)
-                {
-                    vm.AddWallpaperFiles(items.Select(x => x.Path).ToList());
-                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Error(ex);
             }
         }
 

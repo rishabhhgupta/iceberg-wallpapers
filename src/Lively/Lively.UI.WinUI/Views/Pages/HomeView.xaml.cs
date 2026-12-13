@@ -17,6 +17,9 @@ namespace Lively.UI.WinUI.Views.Pages
 {
     public sealed partial class HomeView : Page
     {
+        private static readonly NLog.Logger Logger = NLog.LogManager.GetCurrentClassLogger();
+        private readonly Dictionary<MediaPlayerElement, long> playerCallbackTokens = new();
+
         public HomeViewModel ViewModel { get; }
 
         public HomeView()
@@ -62,13 +65,21 @@ namespace Lively.UI.WinUI.Views.Pages
 
         private async void Tile_Tapped(object sender, TappedRoutedEventArgs e)
         {
-            // The star is a button inside the card. Clicking it must not also
-            // open the preview, so anything inside a button is ignored here.
-            if (IsInsideButton(e.OriginalSource)) return;
+            try
+            {
+                // The star is a button inside the card. Clicking it must not also
+                // open the preview, so anything inside a button is ignored here.
+                if (IsInsideButton(e.OriginalSource)) return;
 
-            if ((sender as FrameworkElement)?.Tag is not HomeTile tile) return;
+                if ((sender as FrameworkElement)?.Tag is not HomeTile tile) return;
 
-            await ViewModel.OpenPreviewCommand.ExecuteAsync(tile);
+                await ViewModel.OpenPreviewCommand.ExecuteAsync(tile);
+            }
+            catch (Exception ex)
+            {
+                Logger.Error($"Tile_Tapped failed: {ex}");
+                ViewModel.ErrorMessage = ex.Message;
+            }
         }
 
         private static bool IsInsideButton(object source)
@@ -90,49 +101,57 @@ namespace Lively.UI.WinUI.Views.Pages
         /// </summary>
         private async void Sources_Click(object sender, RoutedEventArgs e)
         {
-            var panel = new StackPanel { Spacing = 6 };
-
-            panel.Children.Add(new TextBlock
+            try
             {
-                Text = "Pictures come from every site that is switched on. Turn one off to leave it out of the feed and out of the rotation.",
-                TextWrapping = TextWrapping.Wrap,
-                Opacity = 0.7,
-                FontSize = 12,
-                Margin = new Thickness(0, 0, 0, 8),
-            });
+                var panel = new StackPanel { Spacing = 6 };
 
-            foreach (var source in ViewModel.Sources)
-            {
-                var toggle = new ToggleSwitch
+                panel.Children.Add(new TextBlock
                 {
-                    Header = source.Name,
-                    IsOn = source.IsEnabled,
-                    MinWidth = 280,
+                    Text = "Pictures come from every site that is switched on. Turn one off to leave it out of the feed and out of the rotation.",
+                    TextWrapping = TextWrapping.Wrap,
+                    Opacity = 0.7,
+                    FontSize = 12,
+                    Margin = new Thickness(0, 0, 0, 8),
+                });
+
+                foreach (var source in ViewModel.Sources)
+                {
+                    var toggle = new ToggleSwitch
+                    {
+                        Header = source.Name,
+                        IsOn = source.IsEnabled,
+                        MinWidth = 280,
+                    };
+
+                    toggle.Toggled += (_, _) => source.IsEnabled = toggle.IsOn;
+                    panel.Children.Add(toggle);
+                }
+
+                var dialog = new ContentDialog
+                {
+                    XamlRoot = this.XamlRoot,
+                    Title = "Sources",
+                    Content = new ScrollViewer
+                    {
+                        Content = panel,
+                        MaxHeight = 460,
+                        VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                    },
+                    CloseButtonText = "Done",
+                    DefaultButton = ContentDialogButton.Close,
                 };
 
-                toggle.Toggled += (_, _) => source.IsEnabled = toggle.IsOn;
-                panel.Children.Add(toggle);
+                await dialog.ShowAsync();
+
+                // If every switch was turned off, the view model puts one back on.
+                // Re-read the collection so the panel matches what really happened.
+                ViewModel.RefreshSources();
             }
-
-            var dialog = new ContentDialog
+            catch (Exception ex)
             {
-                XamlRoot = this.XamlRoot,
-                Title = "Sources",
-                Content = new ScrollViewer
-                {
-                    Content = panel,
-                    MaxHeight = 460,
-                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                },
-                CloseButtonText = "Done",
-                DefaultButton = ContentDialogButton.Close,
-            };
-
-            await dialog.ShowAsync();
-
-            // If every switch was turned off, the view model puts one back on.
-            // Re-read the collection so the panel matches what really happened.
-            ViewModel.RefreshSources();
+                Logger.Error($"Sources_Click failed: {ex}");
+                ViewModel.ErrorMessage = ex.Message;
+            }
         }
 
         /// <summary>
@@ -141,134 +160,142 @@ namespace Lively.UI.WinUI.Views.Pages
         /// </summary>
         private async void Filters_Click(object sender, RoutedEventArgs e)
         {
-            var media = new ComboBox
+            try
             {
-                Header = "What kind",
-                ItemsSource = new[] { "Everything", "Photos", "Illustrations", "Videos" },
-                SelectedIndex = ViewModel.MediaTypeIndex,
-                MinWidth = 300,
-            };
-
-            var sort = new ComboBox
-            {
-                Header = "Sort by",
-                ItemsSource = new[] { "Featured", "Top rated", "Newest", "Random" },
-                SelectedIndex = ViewModel.SortIndex,
-                MinWidth = 300,
-            };
-
-            var orientation = new ComboBox
-            {
-                Header = "Shape",
-                ItemsSource = new[] { "Landscape", "Portrait", "Any shape" },
-                SelectedIndex = ViewModel.OrientationIndex,
-                MinWidth = 300,
-            };
-
-            var panel = new StackPanel
-            {
-                Spacing = 12,
-                MinWidth = 420,
-            };
-            panel.Children.Add(media);
-            panel.Children.Add(sort);
-            panel.Children.Add(orientation);
-
-            var choices = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
-
-            foreach (var source in ViewModel.AllSources)
-            {
-                var enabled = ViewModel.Sources.Any(s => s.Id == source.Id && s.IsEnabled);
-                if (!enabled) continue;
-
-                panel.Children.Add(new MenuFlyoutSeparator
+                var media = new ComboBox
                 {
-                    Margin = new Thickness(0, 10, 0, 0),
-                });
+                    Header = "What kind",
+                    ItemsSource = new[] { "Everything", "Photos", "Illustrations", "Videos" },
+                    SelectedIndex = ViewModel.MediaTypeIndex,
+                    MinWidth = 300,
+                };
 
-                panel.Children.Add(new TextBlock
+                var sort = new ComboBox
                 {
-                    Text = source.DisplayName,
-                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                    Margin = new Thickness(0, 2, 0, 2),
-                });
+                    Header = "Sort by",
+                    ItemsSource = new[] { "Featured", "Top rated", "Newest", "Random" },
+                    SelectedIndex = ViewModel.SortIndex,
+                    MinWidth = 300,
+                };
 
-                if (source.Filters.Count == 0)
+                var orientation = new ComboBox
                 {
+                    Header = "Shape",
+                    ItemsSource = new[] { "Landscape", "Portrait", "Any shape" },
+                    SelectedIndex = ViewModel.OrientationIndex,
+                    MinWidth = 300,
+                };
+
+                var panel = new StackPanel
+                {
+                    Spacing = 12,
+                    MinWidth = 420,
+                };
+                panel.Children.Add(media);
+                panel.Children.Add(sort);
+                panel.Children.Add(orientation);
+
+                var choices = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
+
+                foreach (var source in ViewModel.AllSources)
+                {
+                    var enabled = ViewModel.Sources.Any(s => s.Id == source.Id && s.IsEnabled);
+                    if (!enabled) continue;
+
+                    panel.Children.Add(new MenuFlyoutSeparator
+                    {
+                        Margin = new Thickness(0, 10, 0, 0),
+                    });
+
                     panel.Children.Add(new TextBlock
                     {
-                        Text = "No extra options for this site.",
-                        FontSize = 12,
-                        Opacity = 0.6,
+                        Text = source.DisplayName,
+                        FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                        Margin = new Thickness(0, 2, 0, 2),
                     });
-                    continue;
-                }
 
-                var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                choices[source.Id] = map;
-
-                foreach (var group in source.Filters)
-                {
-                    var options = group.Options.ToList();
-                    var current = ViewModel.SourceFilters.TryGetValue(source.Id, out var existing)
-                                  && existing.TryGetValue(group.Id, out var value)
-                        ? value
-                        : group.DefaultId;
-
-                    var selected = options.FindIndex(o => string.Equals(o.Id, current, StringComparison.OrdinalIgnoreCase));
-                    if (selected < 0) selected = Math.Max(0, options.FindIndex(o => o.Id == group.DefaultId));
-
-                    var combo = new ComboBox
+                    if (source.Filters.Count == 0)
                     {
-                        Header = group.Label,
-                        ItemsSource = options.Select(o => o.Label).ToList(),
-                        SelectedIndex = selected,
-                        MinWidth = 300,
-                    };
-
-                    map[group.Id] = options[selected].Id;
-
-                    combo.SelectionChanged += (_, _) =>
-                    {
-                        if (combo.SelectedIndex >= 0 && combo.SelectedIndex < options.Count)
+                        panel.Children.Add(new TextBlock
                         {
-                            map[group.Id] = options[combo.SelectedIndex].Id;
-                        }
-                    };
+                            Text = "No extra options for this site.",
+                            FontSize = 12,
+                            Opacity = 0.6,
+                        });
+                        continue;
+                    }
 
-                    panel.Children.Add(combo);
+                    var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    choices[source.Id] = map;
+
+                    foreach (var group in source.Filters)
+                    {
+                        var options = group.Options.ToList();
+                        var current = ViewModel.SourceFilters.TryGetValue(source.Id, out var existing)
+                                      && existing.TryGetValue(group.Id, out var value)
+                            ? value
+                            : group.DefaultId;
+
+                        var selected = options.FindIndex(o => string.Equals(o.Id, current, StringComparison.OrdinalIgnoreCase));
+                        if (selected < 0) selected = Math.Max(0, options.FindIndex(o => o.Id == group.DefaultId));
+
+                        var combo = new ComboBox
+                        {
+                            Header = group.Label,
+                            ItemsSource = options.Select(o => o.Label).ToList(),
+                            SelectedIndex = selected,
+                            MinWidth = 300,
+                        };
+
+                        map[group.Id] = options[selected].Id;
+
+                        combo.SelectionChanged += (_, _) =>
+                        {
+                            if (combo.SelectedIndex >= 0 && combo.SelectedIndex < options.Count)
+                            {
+                                map[group.Id] = options[combo.SelectedIndex].Id;
+                            }
+                        };
+
+                        panel.Children.Add(combo);
+                    }
+                }
+
+                var dialog = new ContentDialog
+                {
+                    XamlRoot = this.XamlRoot,
+                    Title = "Filters",
+                    Content = new ScrollViewer
+                    {
+                        Content = panel,
+                        MaxHeight = 520,
+                        VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                    },
+                    PrimaryButtonText = "Apply",
+                    SecondaryButtonText = "Reset",
+                    CloseButtonText = "Cancel",
+                    DefaultButton = ContentDialogButton.Primary,
+                };
+
+                var result = await dialog.ShowAsync();
+
+                if (result == ContentDialogResult.Primary)
+                {
+                    await ViewModel.SetFiltersAsync(
+                        sort.SelectedIndex,
+                        orientation.SelectedIndex,
+                        media.SelectedIndex,
+                        choices);
+                }
+                else if (result == ContentDialogResult.Secondary)
+                {
+                    await ViewModel.SetFiltersAsync(0, 0, 0, new Dictionary<string, Dictionary<string, string>>());
                 }
             }
-
-            var dialog = new ContentDialog
+            catch (Exception ex)
             {
-                XamlRoot = this.XamlRoot,
-                Title = "Filters",
-                Content = new ScrollViewer
-                {
-                    Content = panel,
-                    MaxHeight = 520,
-                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                },
-                PrimaryButtonText = "Apply",
-                SecondaryButtonText = "Reset",
-                CloseButtonText = "Cancel",
-                DefaultButton = ContentDialogButton.Primary,
-            };
-
-            var result = await dialog.ShowAsync();
-
-            if (result == ContentDialogResult.Primary)
-            {
-                await ViewModel.SetFiltersAsync(
-                    sort.SelectedIndex,
-                    orientation.SelectedIndex,
-                    media.SelectedIndex,
-                    choices);
-            }
-            else if (result == ContentDialogResult.Secondary)
-            {
-                await ViewModel.SetFiltersAsync(0, 0, 0, new Dictionary<string, Dictionary<string, string>>());
+                Logger.Error($"Filters_Click failed: {ex}");
+                ViewModel.ErrorMessage = ex.Message;
             }
         }
 
@@ -302,11 +329,11 @@ namespace Lively.UI.WinUI.Views.Pages
         /// The small preview video must never make a sound: it is wallpaper, not
         /// a video player. It loops until the mouse leaves.
         /// </summary>
-        private void PreviewPlayer_Loaded(object sender, RoutedEventArgs e)
+        private void AttachMutedLoop(MediaPlayerElement element)
         {
-            if (sender is not MediaPlayerElement element) return;
+            if (playerCallbackTokens.ContainsKey(element)) return;
 
-            element.RegisterPropertyChangedCallback(
+            var token = element.RegisterPropertyChangedCallback(
                 MediaPlayerElement.SourceProperty,
                 (s, _) =>
                 {
@@ -317,23 +344,40 @@ namespace Lively.UI.WinUI.Views.Pages
                     player.IsLoopingEnabled = true;
                     player.Play();
                 });
+
+            playerCallbackTokens[element] = token;
+        }
+
+        private void DetachPlayer(MediaPlayerElement element)
+        {
+            if (playerCallbackTokens.Remove(element, out var token))
+            {
+                try { element.UnregisterPropertyChangedCallback(MediaPlayerElement.SourceProperty, token); } catch { }
+            }
+
+            try
+            {
+                element.MediaPlayer?.Pause();
+                element.Source = null;
+            }
+            catch { }
+        }
+
+        private void PreviewPlayer_Loaded(object sender, RoutedEventArgs e)
+        {
+            if (sender is MediaPlayerElement element) AttachMutedLoop(element);
+        }
+
+        private void PreviewPlayer_Unloaded(object sender, RoutedEventArgs e)
+        {
+            if (sender is MediaPlayerElement element) DetachPlayer(element);
         }
 
         private void FullPreviewPlayer_Loaded(object sender, RoutedEventArgs e)
         {
             if (sender is not MediaPlayerElement element) return;
 
-            element.RegisterPropertyChangedCallback(
-                MediaPlayerElement.SourceProperty,
-                (s, _) =>
-                {
-                    if (s is not MediaPlayerElement playerElement) return;
-                    if (playerElement.MediaPlayer is not { } player) return;
-
-                    player.IsMuted = true;
-                    player.IsLoopingEnabled = true;
-                    player.Play();
-                });
+            AttachMutedLoop(element);
 
             if (element.MediaPlayer is { } existingPlayer)
             {
@@ -343,17 +387,37 @@ namespace Lively.UI.WinUI.Views.Pages
             }
         }
 
+        private void FullPreviewPlayer_Unloaded(object sender, RoutedEventArgs e)
+        {
+            if (sender is MediaPlayerElement element) DetachPlayer(element);
+        }
+
         private async void Favourite_Click(object sender, RoutedEventArgs e)
         {
-            if ((sender as FrameworkElement)?.Tag is not HomeTile tile) return;
+            try
+            {
+                if ((sender as FrameworkElement)?.Tag is not HomeTile tile) return;
 
-            await ViewModel.ToggleFavouriteAsync(tile);
+                await ViewModel.ToggleFavouriteAsync(tile);
+            }
+            catch (Exception ex)
+            {
+                Logger.Error($"Favourite_Click failed: {ex}");
+            }
         }
 
         private async void Search_QuerySubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
         {
-            ViewModel.SearchText = args.QueryText;
-            await ViewModel.RefreshAsync();
+            try
+            {
+                ViewModel.SearchText = args.QueryText;
+                await ViewModel.RefreshAsync();
+            }
+            catch (Exception ex)
+            {
+                Logger.Error($"Search_QuerySubmitted failed: {ex}");
+                ViewModel.ErrorMessage = ex.Message;
+            }
         }
 
         protected override void OnNavigatedFrom(NavigationEventArgs e)

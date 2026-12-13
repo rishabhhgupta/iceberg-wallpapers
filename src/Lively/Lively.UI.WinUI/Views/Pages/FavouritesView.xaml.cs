@@ -44,13 +44,20 @@ namespace Lively.UI.WinUI.Views.Pages
 
         private async void Tile_Tapped(object sender, TappedRoutedEventArgs e)
         {
-            // The remove star sits on top of the card. Clicking it must not also
-            // open the preview as a side effect.
-            if (IsInsideButton(e.OriginalSource)) return;
+            try
+            {
+                // The remove star sits on top of the card. Clicking it must not also
+                // open the preview as a side effect.
+                if (IsInsideButton(e.OriginalSource)) return;
 
-            if ((sender as FrameworkElement)?.Tag is not FavouriteTile tile) return;
+                if ((sender as FrameworkElement)?.Tag is not FavouriteTile tile) return;
 
-            await ViewModel.OpenPreviewAsync(tile);
+                await ViewModel.OpenPreviewAsync(tile);
+            }
+            catch (Exception ex)
+            {
+                ViewModel.StatusMessage = ex.Message;
+            }
         }
 
         private void ClosePreview_Click(object sender, RoutedEventArgs e) =>
@@ -77,9 +84,16 @@ namespace Lively.UI.WinUI.Views.Pages
 
         private async void Remove_Click(object sender, RoutedEventArgs e)
         {
-            if ((sender as FrameworkElement)?.Tag is not FavouriteTile tile) return;
+            try
+            {
+                if ((sender as FrameworkElement)?.Tag is not FavouriteTile tile) return;
 
-            await ViewModel.RemoveAsync(tile);
+                await ViewModel.RemoveAsync(tile);
+            }
+            catch (Exception ex)
+            {
+                ViewModel.StatusMessage = ex.Message;
+            }
         }
 
         protected override void OnNavigatedFrom(NavigationEventArgs e)

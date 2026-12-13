@@ -80,57 +80,67 @@ namespace Lively.UI.WinUI.Views.Pages
                 return;
 
             var s = sender as MenuFlyoutItem;
+            if (s is null)
+                return;
+
             var obj = selectedTile;
-            switch (s.Name)
+            try
             {
-                case "previewWallpaper":
-                    await desktopCore.PreviewWallpaper(obj.LivelyInfoFolderPath);
-                    break;
-                case "showOnDisk":
-                    await libraryVm.WallpaperShowOnDisk(obj);
-                    break;
-                case "setWallpaper":
-                    DisplayMonitor monitor;
-                    if (userSettings.Settings.RememberSelectedScreen)
-                        monitor = userSettings.Settings.SelectedDisplay;
-                    else
-                        monitor = displayManager.DisplayMonitors.Count == 1 || userSettings.Settings.WallpaperArrangement != WallpaperArrangement.per ?
-                           displayManager.DisplayMonitors.FirstOrDefault(x => x.IsPrimary) : await dialogService.ShowDisplayChooseDialogAsync();
-                    if (monitor is null)
-                        return;
+                switch (s.Name)
+                {
+                    case "previewWallpaper":
+                        await desktopCore.PreviewWallpaper(obj.LivelyInfoFolderPath);
+                        break;
+                    case "showOnDisk":
+                        await libraryVm.WallpaperShowOnDisk(obj);
+                        break;
+                    case "setWallpaper":
+                        DisplayMonitor monitor;
+                        if (userSettings.Settings.RememberSelectedScreen)
+                            monitor = userSettings.Settings.SelectedDisplay;
+                        else
+                            monitor = displayManager.DisplayMonitors.Count == 1 || userSettings.Settings.WallpaperArrangement != WallpaperArrangement.per ?
+                               displayManager.DisplayMonitors.FirstOrDefault(x => x.IsPrimary) : await dialogService.ShowDisplayChooseDialogAsync();
+                        if (monitor is null)
+                            return;
 
-                    await desktopCore.SetWallpaper(obj, monitor);
-                    break;
-                case "exportWallpaper":
-                    await dialogService.ShowShareWallpaperDialogAsync(obj);
-                    break;
-                case "deleteWallpaper":
-                    if (await dialogService.ShowDeleteWallpaperDialogAsync(obj))
-                        await libraryVm.WallpaperDelete(obj);
-                    break;
-                case "customiseWallpaper":
-                    await dialogService.ShowCustomiseWallpaperDialogAsync(obj);
-                    break;
-                case "editWallpaper":
-                    // Show and confirm project structure for wallpapers that can be outside wallpaper directory and contain multiple files.
-                    if (obj.LivelyInfo.IsAbsolutePath
-                        && obj.LivelyInfo.Type.IsDirectoryProject()
-                        && !await dialogService.ShowWallpaperProjectDirectoryDialogAsync(Path.GetDirectoryName(obj.FilePath)))
-                        return;
+                        await desktopCore.SetWallpaper(obj, monitor);
+                        break;
+                    case "exportWallpaper":
+                        await dialogService.ShowShareWallpaperDialogAsync(obj);
+                        break;
+                    case "deleteWallpaper":
+                        if (await dialogService.ShowDeleteWallpaperDialogAsync(obj))
+                            await libraryVm.WallpaperDelete(obj);
+                        break;
+                    case "customiseWallpaper":
+                        await dialogService.ShowCustomiseWallpaperDialogAsync(obj);
+                        break;
+                    case "editWallpaper":
+                        // Show and confirm project structure for wallpapers that can be outside wallpaper directory and contain multiple files.
+                        if (obj.LivelyInfo.IsAbsolutePath
+                            && obj.LivelyInfo.Type.IsDirectoryProject()
+                            && !await dialogService.ShowWallpaperProjectDirectoryDialogAsync(Path.GetDirectoryName(obj.FilePath)))
+                            return;
 
-                    var success = await desktopCore.EditWallpaper(obj.LivelyInfoFolderPath);
-                    if (success)
-                    {
-                        libraryVm.RemoveWallpaper(obj);
-                        libraryVm.AddWallpaperFolder(obj.LivelyInfoFolderPath);
-                    }
-                    break;
-                case "moreInformation":
-                    await dialogService.ShowAboutWallpaperDialogAsync(obj);
-                    break;
-                case "reportWallpaper":
-                    await dialogService.ShowReportWallpaperDialogAsync(obj);
-                    break;
+                        var success = await desktopCore.EditWallpaper(obj.LivelyInfoFolderPath);
+                        if (success)
+                        {
+                            libraryVm.RemoveWallpaper(obj);
+                            libraryVm.AddWallpaperFolder(obj.LivelyInfoFolderPath);
+                        }
+                        break;
+                    case "moreInformation":
+                        await dialogService.ShowAboutWallpaperDialogAsync(obj);
+                        break;
+                    case "reportWallpaper":
+                        await dialogService.ShowReportWallpaperDialogAsync(obj);
+                        break;
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Error(ex);
             }
         }
 
@@ -181,60 +191,15 @@ namespace Lively.UI.WinUI.Views.Pages
         {
             this.AddFilePanel.Visibility = Visibility.Collapsed;
 
-            if (e.DataView.Contains(StandardDataFormats.WebLink))
+            try
             {
-                var uri = await e.DataView.GetWebLinkAsync();
-                Logger.Info($"Dropped string {uri}");
-                try
+                if (e.DataView.Contains(StandardDataFormats.WebLink))
                 {
-                    await libraryVm.AddWallpaperLink(uri, true);
-                }
-                catch (Exception ie)
-                {
-                    await dialogService.ShowDialogAsync(ie.Message,
-                        i18n.GetString("TextError"),
-                        i18n.GetString("TextOk"));
-                }
-            }
-            else if (e.DataView.Contains(StandardDataFormats.StorageItems))
-            {
-                var items = await e.DataView.GetStorageItemsAsync();
-                if (items.Count == 1)
-                {
-                    var item = items[0].Path;
-                    Logger.Info($"Dropped file {item}");
+                    var uri = await e.DataView.GetWebLinkAsync();
+                    Logger.Info($"Dropped string {uri}");
                     try
                     {
-                        if (string.IsNullOrWhiteSpace(Path.GetExtension(item)))
-                            return;
-                    }
-                    catch (ArgumentException)
-                    {
-                        Logger.Info($"Invalid character, skipping dropped file {item}");
-                        return;
-                    }
-
-                    try
-                    {
-                        var creationType = await dialogService.ShowWallpaperCreateDialogAsync(item);
-                        if (creationType is null)
-                            return;
-
-                        switch (creationType)
-                        {
-                            case WallpaperCreateType.none:
-                                {
-                                    await libraryVm.AddWallpaperFile(item, true);
-                                }
-                                break;
-                            case WallpaperCreateType.depthmap:
-                                {
-                                    var result = await dialogService.ShowDepthWallpaperDialogAsync(item);
-                                    if (result is not null)
-                                        await desktopCore.SetWallpaper(result, userSettings.Settings.SelectedDisplay);
-                                }
-                                break;
-                        }
+                        await libraryVm.AddWallpaperLink(uri, true);
                     }
                     catch (Exception ie)
                     {
@@ -243,10 +208,62 @@ namespace Lively.UI.WinUI.Views.Pages
                             i18n.GetString("TextOk"));
                     }
                 }
-                else if (items.Count > 1)
+                else if (e.DataView.Contains(StandardDataFormats.StorageItems))
                 {
-                    await App.Services.GetRequiredService<MainViewModel>().AddWallpapers(items.Select(x => x.Path).ToList());
+                    var items = await e.DataView.GetStorageItemsAsync();
+                    if (items.Count == 1)
+                    {
+                        var item = items[0].Path;
+                        Logger.Info($"Dropped file {item}");
+                        try
+                        {
+                            if (string.IsNullOrWhiteSpace(Path.GetExtension(item)))
+                                return;
+                        }
+                        catch (ArgumentException)
+                        {
+                            Logger.Info($"Invalid character, skipping dropped file {item}");
+                            return;
+                        }
+
+                        try
+                        {
+                            var creationType = await dialogService.ShowWallpaperCreateDialogAsync(item);
+                            if (creationType is null)
+                                return;
+
+                            switch (creationType)
+                            {
+                                case WallpaperCreateType.none:
+                                    {
+                                        await libraryVm.AddWallpaperFile(item, true);
+                                    }
+                                    break;
+                                case WallpaperCreateType.depthmap:
+                                    {
+                                        var result = await dialogService.ShowDepthWallpaperDialogAsync(item);
+                                        if (result is not null)
+                                            await desktopCore.SetWallpaper(result, userSettings.Settings.SelectedDisplay);
+                                    }
+                                    break;
+                            }
+                        }
+                        catch (Exception ie)
+                        {
+                            await dialogService.ShowDialogAsync(ie.Message,
+                                i18n.GetString("TextError"),
+                                i18n.GetString("TextOk"));
+                        }
+                    }
+                    else if (items.Count > 1)
+                    {
+                        await App.Services.GetRequiredService<MainViewModel>().AddWallpapers(items.Select(x => x.Path).ToList());
+                    }
                 }
+            }
+            catch (Exception ex)
+            {
+                Logger.Error(ex);
             }
         }
 

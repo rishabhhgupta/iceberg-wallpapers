@@ -23,11 +23,18 @@ namespace Lively.UI.WinUI.Views.Pages.Settings
 
         private async void ViewModel_PropertyChanged(object sender, System.ComponentModel.PropertyChangedEventArgs e)
         {
-            if (e.PropertyName == nameof(SettingsWallpaperViewModel.IsMusicSettingsChanged) && viewModel.IsMusicSettingsChanged)
+            try
             {
-                // Delay for the infobar show animation
-                await Task.Delay(500);
-                ScrollElementIntoView(musicWallpaperRestartNotify);
+                if (e.PropertyName == nameof(SettingsWallpaperViewModel.IsMusicSettingsChanged) && viewModel.IsMusicSettingsChanged)
+                {
+                    // Delay for the infobar show animation
+                    await Task.Delay(500);
+                    ScrollElementIntoView(musicWallpaperRestartNotify);
+                }
+            }
+            catch (Exception)
+            {
+                // Best-effort scroll after settings change.
             }
         }
 
